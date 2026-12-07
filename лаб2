@@ -1,0 +1,43 @@
+import numpy as np
+import roboticstoolbox as rtb
+import matplotlib.pyplot as plt
+
+L1 = rtb.RevoluteDH(d=0.1, a=0.5, alpha=0)
+L2 = rtb.RevoluteDH(d=0.0, a=0.4, alpha=0)
+robot = rtb.DHRobot([L1, L2])
+
+q0 = np.deg2rad([0, 0])
+qf = np.deg2rad([60, 90])
+T  = 2.0
+dt = 0.01
+t  = np.arange(0, T + dt, dt)
+
+# --- Трапециевидный профиль (jtraj в CRT использует quintic; используем ctraj для декарта) ---
+# Планирование в суставном пространстве (полином 5-й степени)
+traj_j = rtb.jtraj(q0, qf, t)
+
+# --- Планирование в декартовом пространстве ---
+T0 = robot.fkine(q0)
+Tf = robot.fkine(qf)
+traj_cart = rtb.ctraj(T0, Tf, len(t))
+
+# --- Обратная кинематика по декартовой траектории ---
+q_ik = np.array([robot.ikine_LM(T, q0=q0).q for T in traj_cart])
+
+# --- Графики ---
+fig, ax = plt.subplots(1, 2, figsize=(12, 4))
+ax[0].plot(t, np.rad2deg(traj_j.q[:,0]), label='q1 (jtraj)')
+ax[0].plot(t, np.rad2deg(traj_j.q[:,1]), label='q2 (jtraj)')
+ax[0].plot(t, np.rad2deg(q_ik[:,0]), '--', label='q1 (через IK)')
+ax[0].plot(t, np.rad2deg(q_ik[:,1]), '--', label='q2 (через IK)')
+ax[0].set_xlabel('t, с'); ax[0].set_ylabel('Угол, град'); ax[0].legend(); ax[0].grid()
+ax[0].set_title('Траектории в суставном пространстве')
+
+ax[1].plot(t, np.rad2deg(traj_j.qd[:,0]), label='dq1')
+ax[1].plot(t, np.rad2deg(traj_j.qd[:,1]), label='dq2')
+ax[1].set_xlabel('t, с'); ax[1].set_ylabel('Скорость, град/с'); ax[1].legend(); ax[1].grid()
+ax[1].set_title('Скорости (полином 5-й степени)')
+plt.tight_layout(); plt.show()
+
+# --- Визуализация движения ---
+robot.plot(traj_j.q, block=True)
