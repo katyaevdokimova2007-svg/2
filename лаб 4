@@ -1,0 +1,57 @@
+import numpy as np
+import roboticstoolbox as rtb
+from scipy.integrate import solve_ivp
+import matplotlib.pyplot as plt
+
+L1 = rtb.RevoluteDH(d=0.1, a=0.5, alpha=0, m=2.0, r=[0.25,0,0], I=[0.001,0.001,0.02])
+L2 = rtb.RevoluteDH(d=0.0, a=0.4, alpha=0, m=1.5, r=[0.20,0,0], I=[0.001,0.001,0.01])
+robot = rtb.DHRobot([L1, L2])
+
+K_imp = np.diag([200.0, 200.0])
+D_imp = np.diag([40.0,  40.0])
+x_d   = np.array([0.6, 0.3])
+
+def F_ext(t):
+    return np.array([10.0, 0.0]) if t >= 1.0 else np.array([0.0, 0.0])
+
+def impedance_control(t, x):
+    q, qd = x[:2], x[2:]
+    T = robot.fkine(q)
+    x_cur = T.t[:2]                     # текущее положение схвата (x,y)
+    # Якобиан (2x2 для плоскостного случая)
+    J = robot.jacob0(q)[:2, :]
+    J_pinv = np.linalg.pinv(J)
+    # Желаемое ускорение в декартовом пространстве (импеданс)
+    dx_cur = J @ qd
+    ddx_des = J_pinv @ (K_imp @ (x_d - x_cur) - D_imp @ dx_cur + F_ext(t))
+    # Обратная динамика + импеданс
+    M = robot.inertia(q); C = robot.coriolis(q, qd); G = robot.gravload(q)
+    tau = M @ ddx_des + C @ qd + G
+    return tau
+
+def dynamics(t, x):
+    q, qd = x[:2], x[2:]
+    M = robot.inertia(q); C = robot.coriolis(q, qd); G = robot.gravload(q)
+    tau = impedance_control(t, x)
+    qdd = np.linalg.solve(M, tau - C @ qd - G)
+    return np.hstack([qd, qdd])
+
+x0 = np.array([0.0, 0.0, 0.0, 0.0])
+t  = np.linspace(0, 5, 1000)
+sol = solve_ivp(dynamics, [0, 5], x0, t_eval=t)
+
+# Траектория схвата
+xs = np.array([robot.fkine(sol.y[:2, i]).t[:2] for i in range(sol.y.shape[1])])
+
+fig, ax = plt.subplots(1, 2, figsize=(12,4))
+ax[0].plot(xs[:,0], xs[:,1], label='Траектория схвата')
+ax[0].plot(*x_d, 'r*', ms=15, label='x_d')
+ax[0].set_xlabel('x, м'); ax[0].set_ylabel('y, м'); ax[0].legend(); ax[0].grid()
+ax[0].set_title('Импедансное управление (вариант 2)')
+
+ax[1].plot(t, xs[:,0] - x_d[0], label='e_x')
+ax[1].plot(t, xs[:,1] - x_d[1], label='e_y')
+ax[1].axvline(1.0, color='k', ls=':', label='приложение F_ext')
+ax[1].set_xlabel('t, с'); ax[1].set_ylabel('Ошибка, м'); ax[1].legend(); ax[1].grid()
+ax[1].set_title('Ошибка позиционирования')
+plt.tight_layout(); plt.show()
