@@ -1,0 +1,51 @@
+import numpy as np
+import roboticstoolbox as rtb
+from scipy.integrate import solve_ivp
+import matplotlib.pyplot as plt
+
+L1 = rtb.RevoluteDH(d=0.1, a=0.5, alpha=0, m=2.0, r=[0.25,0,0], I=[0.001,0.001,0.02])
+L2 = rtb.RevoluteDH(d=0.0, a=0.4, alpha=0, m=1.5, r=[0.20,0,0], I=[0.001,0.001,0.01])
+robot = rtb.DHRobot([L1, L2])
+
+Kp = np.diag([100.0, 80.0])
+Kd = np.diag([20.0, 15.0])
+
+def qref(t):   return np.array([np.sin(t), np.sin(t)])
+def dqref(t):  return np.array([np.cos(t), np.cos(t)])
+def ddqref(t): return np.array([-np.sin(t), -np.sin(t)])
+
+def controller(t, x, use_gravity=True):
+    q, qd = x[:2], x[2:]
+    e  = qref(t) - q
+    de = dqref(t) - qd
+    M = robot.inertia(q)
+    C = robot.coriolis(q, qd)
+    G = robot.gravload(q) if use_gravity else np.zeros(2)
+    # Компенсация динамики + ПД
+    tau = M @ (ddqref(t) + Kd @ de + Kp @ e) + C @ qd + G
+    return tau
+
+def dynamics(t, x, use_gravity=True):
+    q, qd = x[:2], x[2:]
+    M = robot.inertia(q); C = robot.coriolis(q, qd); G = robot.gravload(q)
+    tau = controller(t, x, use_gravity)
+    qdd = np.linalg.solve(M, tau - C @ qd - G)
+    return np.hstack([qd, qdd])
+
+x0 = np.array([0, 0, 0, 0])
+t  = np.linspace(0, 10, 1000)
+sol = solve_ivp(dynamics, [0, 10], x0, t_eval=t, args=(True,))
+
+q_ref = np.array([qref(tt) for tt in t])
+err   = q_ref - sol.y[:2].T
+
+fig, ax = plt.subplots(1, 2, figsize=(12,4))
+ax[0].plot(t, sol.y[0], label='q1'); ax[0].plot(t, q_ref[:,0], '--', label='q1 ref')
+ax[0].plot(t, sol.y[1], label='q2'); ax[0].plot(t, q_ref[:,1], '--', label='q2 ref')
+ax[0].set_xlabel('t, с'); ax[0].set_ylabel('Угол, рад'); ax[0].legend(); ax[0].grid()
+ax[0].set_title('Отслеживание траектории (с компенсацией)')
+
+ax[1].plot(t, np.linalg.norm(err, axis=1))
+ax[1].set_xlabel('t, с'); ax[1].set_ylabel('||e||, рад'); ax[1].grid()
+ax[1].set_title('Норма ошибки слежения')
+plt.tight_layout(); plt.show()
